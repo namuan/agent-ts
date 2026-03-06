@@ -1,14 +1,16 @@
 {
-  "name": "agent-ts-ollama",
+  "name": "agent-ts",
   "version": "1.0.0",
-  "main": "index.js",
+  "main": "dist/main.js",
   "scripts": {
+    "build": "tsc",
+    "clean": "rm -rf dist",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "description": "",
+  "description": "CLI coding agent using an OpenAI-compatible chat completions API",
   "devDependencies": {
     "@types/commander": "^2.12.0",
     "@types/node": "^22.15.21",
@@ -19,5 +21,11 @@
     "axios": "^1.9.0",
     "chalk": "^5.4.1",
     "commander": "^14.0.0"
-  }
+  },
+  "bin": {
+    "agent-ts": "./dist/main.js"
+  },
+  "files": [
+    "dist"
+  ]
 }

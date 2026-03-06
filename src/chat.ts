@@ -1,12 +1,13 @@
 import chalk from "chalk";
-import {ChatState, GetUserMessage} from "./interfaces/chat";
-import {OllamaMessage, OllamaTool, ToolInput,} from "./interfaces/ollama";
-import {ToolDefinition} from "./interfaces/tool";
-import {fetchOllamaResponse} from "./ollama-client";
+import { ChatRuntimeConfig, ChatState, GetUserMessage } from "./interfaces/chat";
+import { ChatMessage, ChatTool, ToolInput } from "./interfaces/model";
+import { ToolDefinition } from "./interfaces/tool";
+import { fetchModelResponse } from "./model-client";
 
 export function useChat(
   getUserMessage: GetUserMessage,
   tools: ToolDefinition[],
+  runtimeConfig: ChatRuntimeConfig,
 ) {
   let state: ChatState = { conversation: [], isReadingInput: true };
 
@@ -28,7 +29,7 @@ export function useChat(
     }
   }
 
-  function mapToOllamaTools(): OllamaTool[] {
+  function mapToModelTools(): ChatTool[] {
     return tools.map((tool) => ({
       type: "function",
       function: {
@@ -39,32 +40,50 @@ export function useChat(
     }));
   }
 
-  async function runInference(): Promise<OllamaMessage> {
-    return await fetchOllamaResponse(state.conversation, mapToOllamaTools());
+  async function runInference(): Promise<ChatMessage> {
+    return await fetchModelResponse(
+      state.conversation,
+      mapToModelTools(),
+      runtimeConfig.model,
+    );
   }
 
   async function processToolCalls(
-    message: OllamaMessage,
-  ): Promise<OllamaMessage[]> {
+    message: ChatMessage,
+  ): Promise<ChatMessage[]> {
     if (!message.tool_calls) return [];
-    const toolResults: OllamaMessage[] = [];
+    const toolResults: ChatMessage[] = [];
     for (const call of message.tool_calls) {
+      let input: ToolInput;
+      try {
+        input = JSON.parse(call.function.arguments) as ToolInput;
+      } catch {
+        toolResults.push({
+          role: "tool",
+          content: `Invalid tool arguments for "${call.function.name}"`,
+          tool_call_id: call.id,
+        });
+        continue;
+      }
+
       const result = await executeTool(
         call.function.name,
-        call.function.arguments,
+        input,
       );
       toolResults.push({
         role: "tool",
         content: result.content,
-        tool_call_id: call.function.name, // Proxy for tool_call_id
+        tool_call_id: call.id,
       });
-      console.log(chalk.yellow("Ollama: ") + result.content);
+      console.log(chalk.yellow("Assistant: ") + result.content);
     }
     return toolResults;
   }
 
   async function runChat(): Promise<void> {
-    console.log("Chat with Ollama (use Ctrl+C or Ctrl+D to quit)");
+    console.log(
+      `Chat with ${runtimeConfig.model.model} via ${runtimeConfig.model.baseUrl} (use Ctrl+C or Ctrl+D to quit)`,
+    );
 
     while (true) {
       if (state.isReadingInput) {
@@ -103,7 +122,7 @@ export function useChat(
         const hasToolCalls =
           message.tool_calls && message.tool_calls.length > 0;
         if (!hasToolCalls)
-          console.log(chalk.yellow("Ollama: ") + message.content);
+          console.log(chalk.yellow("Assistant: ") + message.content);
 
         const toolResults = await processToolCalls(message);
         state = {

@@ -1,4 +1,4 @@
-import {ToolInput, ToolParameters} from './ollama';
+import { ToolInput, ToolParameters } from "./model";
 
 export interface ToolDefinition {
     name: string;
