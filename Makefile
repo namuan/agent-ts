@@ -4,6 +4,7 @@ PACKAGE_NAME := agent-ts
 
 build:
 	npm run build
+	chmod +x dist/main.js
 
 clean:
 	npm run clean

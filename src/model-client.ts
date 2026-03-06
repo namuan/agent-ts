@@ -1,9 +1,30 @@
 import axios from "axios";
 import { ChatMessage, ChatTool, ModelConfig } from "./interfaces/model";
 
-const DEFAULT_BASE_URL = "http://127.0.0.1:8080/v1";
-const DEFAULT_MODEL = "gpt-4o-mini";
+const DEFAULT_BASE_URL = "http://127.0.0.1:2276/v1";
+const DEFAULT_MODEL = "unsloth/Qwen3.5-2B-GGUF:UD-Q8_K_XL";
+const DEFAULT_STREAM = true;
 const DEFAULT_API_KEY = "";
+
+interface StreamDelta {
+  content?: string;
+  tool_calls?: Array<{
+    id: string;
+    type: "function";
+    function: {
+      name?: string;
+      arguments?: string;
+    };
+  }>;
+}
+
+interface StreamChoice {
+  delta: StreamDelta;
+}
+
+interface StreamChunk {
+  choices: StreamChoice[];
+}
 
 interface ChatCompletionsResponse {
   choices?: Array<{
@@ -61,6 +82,7 @@ export async function fetchModelResponse(
   messages: ChatMessage[],
   tools: ChatTool[],
   config: ModelConfig,
+  onChunk?: (content: string) => void,
 ): Promise<ChatMessage> {
   const url = buildChatCompletionsUrl(config.baseUrl);
   const headers: Record<string, string> = {
@@ -72,31 +94,140 @@ export async function fetchModelResponse(
   }
 
   try {
-    const response = await axios.post<ChatCompletionsResponse>(
+    console.log("Debug: Sending request to:", url);
+    console.log(
+      "Debug: Request payload:",
+      JSON.stringify(
+        {
+          model: config.model,
+          messages,
+          tools,
+          tool_choice: "auto",
+          stream: DEFAULT_STREAM,
+        },
+        null,
+        2,
+      ),
+    );
+    const response = await axios.post(
       url,
       {
         model: config.model,
         messages,
         tools,
         tool_choice: "auto",
-        stream: false,
+        stream: DEFAULT_STREAM,
       },
-      { headers },
+      {
+        headers,
+        responseType: DEFAULT_STREAM ? "stream" : "json",
+      },
     );
 
-    const message = response.data.choices?.[0]?.message;
-    if (!message) {
-      throw new Error("No message returned by model provider");
+    if (!DEFAULT_STREAM) {
+      const data = response.data as ChatCompletionsResponse;
+      const message = data.choices?.[0]?.message;
+      if (!message) {
+        throw new Error("No message returned by model provider");
+      }
+      return {
+        role: "assistant",
+        content: message.content ?? "",
+        tool_calls: message.tool_calls,
+      };
+    }
+
+    // Handle streaming response
+    let fullContent = "";
+    const toolCalls: ChatMessage["tool_calls"] = [];
+    let currentToolCall: {
+      id: string;
+      type: "function";
+      function: { name: string; arguments: string };
+    } | null = null;
+
+    const stream = response.data as NodeJS.ReadableStream;
+
+    for await (const chunk of stream) {
+      const lines = chunk
+        .toString()
+        .split("\n")
+        .filter((line) => line.trim() !== "");
+
+      for (const line of lines) {
+        if (line.startsWith("data: ")) {
+          const data = line.slice(6);
+
+          if (data === "[DONE]") {
+            continue;
+          }
+
+          try {
+            const parsed = JSON.parse(data) as StreamChunk;
+            const delta = parsed.choices?.[0]?.delta;
+
+            if (delta?.content) {
+              fullContent += delta.content;
+              if (onChunk) {
+                onChunk(delta.content);
+              } else {
+                process.stdout.write(delta.content);
+              }
+            }
+
+            if (delta?.tool_calls) {
+              for (const toolCall of delta.tool_calls) {
+                if (toolCall.function?.name) {
+                  currentToolCall = {
+                    id: toolCall.id || `call_${Date.now()}`,
+                    type: "function",
+                    function: {
+                      name: toolCall.function.name,
+                      arguments: toolCall.function.arguments || "",
+                    },
+                  };
+                  toolCalls.push(currentToolCall);
+                } else if (currentToolCall && toolCall.function?.arguments) {
+                  currentToolCall.function.arguments +=
+                    toolCall.function.arguments;
+                }
+              }
+            }
+          } catch (e) {
+            // Skip malformed JSON
+          }
+        }
+      }
+    }
+
+    if (!onChunk) {
+      console.log(); // New line after streaming only if we wrote directly
     }
 
     return {
       role: "assistant",
-      content: message.content ?? "",
-      tool_calls: message.tool_calls,
+      content: fullContent,
+      tool_calls: toolCalls.length > 0 ? toolCalls : undefined,
     };
   } catch (error) {
+    let errorMessage = error instanceof Error ? error.message : "Unknown error";
+    let responseBody = "";
+
+    // Check if it's an AxiosError with response
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "response" in error &&
+      error.response
+    ) {
+      const axiosError = error as any;
+      responseBody = `\nResponse status: ${axiosError.response.status}\nResponse data: ${JSON.stringify(axiosError.response.data, null, 2)}`;
+    }
+
+    const stackTrace =
+      error instanceof Error && error.stack ? `\n${error.stack}` : "";
     throw new Error(
-      `Model API error: ${error instanceof Error ? error.message : "Unknown error"}`,
+      `Model API error: ${errorMessage}${responseBody}${stackTrace}`,
     );
   }
 }

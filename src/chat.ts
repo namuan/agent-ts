@@ -1,5 +1,9 @@
 import chalk from "chalk";
-import { ChatRuntimeConfig, ChatState, GetUserMessage } from "./interfaces/chat";
+import {
+  ChatRuntimeConfig,
+  ChatState,
+  GetUserMessage,
+} from "./interfaces/chat";
 import { ChatMessage, ChatTool, ToolInput } from "./interfaces/model";
 import { ToolDefinition } from "./interfaces/tool";
 import { fetchModelResponse } from "./model-client";
@@ -41,11 +45,23 @@ export function useChat(
   }
 
   async function runInference(): Promise<ChatMessage> {
-    return await fetchModelResponse(
+    let streamedContent = "";
+    const message = await fetchModelResponse(
       state.conversation,
       mapToModelTools(),
       runtimeConfig.model,
+      (chunk: string) => {
+        streamedContent += chunk;
+        process.stdout.write(chunk);
+      },
     );
+
+    // If streaming didn't output anything (e.g., no content callback was used), display the full content
+    if (streamedContent === "" && message.content) {
+      console.log(chalk.yellow("Assistant: ") + message.content);
+    }
+
+    return message;
   }
 
   async function processToolCalls(
@@ -66,10 +82,7 @@ export function useChat(
         continue;
       }
 
-      const result = await executeTool(
-        call.function.name,
-        input,
-      );
+      const result = await executeTool(call.function.name, input);
       toolResults.push({
         role: "tool",
         content: result.content,
@@ -118,11 +131,6 @@ export function useChat(
             },
           ],
         };
-
-        const hasToolCalls =
-          message.tool_calls && message.tool_calls.length > 0;
-        if (!hasToolCalls)
-          console.log(chalk.yellow("Assistant: ") + message.content);
 
         const toolResults = await processToolCalls(message);
         state = {

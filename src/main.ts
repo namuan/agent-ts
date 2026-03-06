@@ -29,7 +29,11 @@ function getRuntimeConfig(): ChatRuntimeConfig {
 }
 
 async function main(): Promise<void> {
-  const { runChat } = useChat(createGetUserMessage(), tools, getRuntimeConfig());
+  const { runChat } = useChat(
+    createGetUserMessage(),
+    tools,
+    getRuntimeConfig(),
+  );
   await runChat();
 }
 
@@ -38,5 +42,8 @@ main().catch((error) => {
     "Fatal error:",
     error instanceof Error ? error.message : "Unknown error",
   );
+  if (error instanceof Error && error.stack) {
+    console.error(error.stack);
+  }
   process.exit(1);
 });
