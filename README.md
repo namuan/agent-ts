@@ -215,7 +215,7 @@ To disable streaming (not recommended), change `DEFAULT_STREAM` to `false` in `s
 
 ## License
 
-ISC
+MIT
 
 ## Contributing
 
